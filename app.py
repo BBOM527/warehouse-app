@@ -1,11 +1,13 @@
 # app.py
-# ติดตั้ง: pip install streamlit pandas plotly pytz openpyxl
-# รัน: streamlit run app.py
+# ติดตั้ง dependencies:
+# pip install streamlit pandas plotly pytz openpyxl
+# รันแอป:
+# streamlit run app.py
 
 from io import BytesIO
-from datetime import datetime, date, timedelta
-import sqlite3
+from datetime import datetime, timedelta, time
 import html
+import sqlite3
 
 import pandas as pd
 import plotly.express as px
@@ -15,107 +17,150 @@ import streamlit.components.v1 as components
 
 
 # ============================================================
-# ตั้งค่าแอป
+# SMART WAREHOUSE — ค่าตั้งต้น
 # ============================================================
 
 st.set_page_config(
-    page_title="PK Output Work Progress",
+    page_title="SMART WAREHOUSE",
     page_icon="📦",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-DB_PATH = "pk_work_progress.db"
+DB_PATH = "smart_warehouse.db"
 BANGKOK = pytz.timezone("Asia/Bangkok")
+CUTOFF_TIME = time(16, 0)
 
 USERNAME = "lNWBOOM"
 PASSWORD = "Boomkub555"
 DISPLAY_NAME = "Admin"
 
-PRODUCTION_LINES = [
-    "L1", "L2", "L3", "L4", "L5",
-    "L6", "L7", "L8", "L9", "L10",
-    "Fill", "อื่นๆ",
+DEPARTMENTS = [
+    "PD",
+    "ธุรการPD",
+    "จัดซื้อ",
+    "วางแผน",
+    "RD",
+    "บัญชี",
+    "ขนส่ง",
+    "คลังสินค้าสำเร็จรูป",
+    "CS",
+    "คลังวัตถุดิบ&แพคเกจจิ้ง",
+    "อื่นๆ",
 ]
+PRODUCTION_LINES = [f"L{i}" for i in range(1, 11)]
 
-STAGES = [
-    ("received_at", "📥 รับใบเบิก"),
-    ("cut_at", "🖥️ ตัดของจากระบบ C-Smile"),
-    ("issued_at", "📦 จ่าย PK ให้ฝ่ายผลิต"),
-    ("returned_at", "↩️ รับ PK คืนจากฝ่ายผลิต"),
-]
-
-DB_COLUMNS = [
-    "id", "request_date", "pk_number", "product_name", "quantity",
-    "lot_number", "requester", "production_line", "notes",
-    "received_at", "cut_at", "issued_at", "returned_at",
-    "created_by", "updated_at",
-]
+THEMES = {
+    "🟢 Enterprise Green & White": {
+        "bg": "#f8fafc",
+        "panel": "#ffffff",
+        "text": "#1e293b",
+        "muted": "#64748b",
+        "border": "#e2e8f0",
+        "accent": "#16a34a",
+        "accent_hover": "#15803d",
+        "soft": "#f0fdf4",
+        "shadow": "rgba(15,23,42,.06)",
+        "plot_text": "#334155",
+    },
+    "☀️ Clean Light": {
+        "bg": "#f8fafc",
+        "panel": "#ffffff",
+        "text": "#1e293b",
+        "muted": "#64748b",
+        "border": "#e2e8f0",
+        "accent": "#2563eb",
+        "accent_hover": "#1d4ed8",
+        "soft": "#eff6ff",
+        "shadow": "rgba(15,23,42,.05)",
+        "plot_text": "#334155",
+    },
+    "🌙 Smart Dark": {
+        "bg": "#0b1120",
+        "panel": "#151f32",
+        "text": "#e5edf8",
+        "muted": "#9aa9c0",
+        "border": "#293750",
+        "accent": "#579bff",
+        "accent_hover": "#367fe8",
+        "soft": "#1c2940",
+        "shadow": "rgba(0,0,0,.20)",
+        "plot_text": "#dbeafe",
+    },
+}
 
 
 # ============================================================
-# ธีมและฟังก์ชันกลาง
+# Theme และ helper functions
 # ============================================================
 
-def apply_theme():
+def apply_theme(theme_name):
+    theme = THEMES.get(theme_name, THEMES["🟢 Enterprise Green & White"])
     st.markdown(
-        """
+        f"""
         <style>
         @import url('https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap');
-        html, body, [class*="css"], button, input, textarea, select {
-            font-family: 'Prompt', sans-serif !important;
-        }
-        .stApp {
-            color:#1e293b;
-            background:linear-gradient(180deg,#f8fafc 0%,#f1f5f9 100%);
-        }
-        [data-testid="stSidebar"] {background:#fff;border-right:1px solid #e2e8f0;}
-        .topbar,.panel,.entry-card,.kpi-card,.timeline-card {
-            border:1px solid #e2e8f0;border-radius:12px;background:#fff;
-            box-shadow:0 10px 30px rgba(15,23,42,.05);
-        }
-        .topbar {
-            display:flex;justify-content:space-between;align-items:center;
-            gap:14px;padding:16px 20px;margin:4px 0 20px;
-        }
-        .brand {font-size:20px;font-weight:700;color:#0f172a;}
-        .brand-subtitle,.muted {font-size:12px;color:#64748b;}
-        .pill {border-radius:999px;padding:7px 12px;font-size:13px;font-weight:600;
-            color:#15803d;background:#f0fdf4;border:1px solid #bbf7d0;}
-        .page-title {margin:4px 0 18px;}
-        .page-title h1 {font-size:27px;color:#0f172a;margin:0;font-weight:700;}
-        .page-title p {font-size:13px;color:#64748b;margin:4px 0 0;}
-        .panel {padding:18px;margin:8px 0 16px;}
-        .entry-card {padding:14px 16px;margin:10px 0;}
-        .kpi-card {height:100%;min-height:106px;padding:16px 18px;}
-        .kpi-label {font-size:13px;color:#64748b;}
-        .kpi-value {font-size:25px;color:#0f172a;font-weight:700;margin-top:6px;}
-        .kpi-hint {font-size:12px;color:#94a3b8;}
-        .timeline-card {padding:14px;margin:8px 0;}
-        .timeline-label {font-size:12px;color:#64748b;}
-        .timeline-time {font-weight:600;color:#0f172a;}
-        .badge {display:inline-block;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:600;}
-        .badge-progress {background:#fef3c7;color:#92400e;}
-        .badge-issued {background:#dbeafe;color:#1d4ed8;}
-        .badge-done {background:#dcfce7;color:#166534;}
-        .badge-wait {background:#f1f5f9;color:#475569;}
-        .footer {text-align:center;color:#94a3b8;font-size:11px;padding:22px 0;}
-        div.stButton>button,div.stDownloadButton>button {
+        :root {{
+            --bg:{theme["bg"]}; --panel:{theme["panel"]}; --text:{theme["text"]};
+            --muted:{theme["muted"]}; --border:{theme["border"]};
+            --accent:{theme["accent"]}; --accent-hover:{theme["accent_hover"]};
+            --soft:{theme["soft"]}; --shadow:{theme["shadow"]};
+        }}
+        html,body,[class*="css"],button,input,textarea,select {{
+            font-family:'Prompt',sans-serif !important;
+        }}
+        .stApp {{color:var(--text);background:var(--bg);}}
+        [data-testid="stHeader"] {{background:var(--bg);}}
+        [data-testid="stSidebar"] {{background:var(--panel);border-right:1px solid var(--border);}}
+        [data-testid="stSidebar"] * {{color:var(--text);}}
+        .topbar,.panel,.entry-card,.kpi-card,.timeline-card {{
+            border:1px solid var(--border);border-radius:12px;background:var(--panel);
+            box-shadow:0 10px 30px var(--shadow);
+        }}
+        .topbar {{
+            display:flex;align-items:center;justify-content:space-between;gap:14px;
+            padding:16px 20px;margin:4px 0 20px;
+        }}
+        .brand {{font-size:20px;font-weight:700;color:var(--text);letter-spacing:.03em;}}
+        .brand-subtitle,.page-title p {{font-size:13px;color:var(--muted);margin:3px 0 0;}}
+        .pill {{border-radius:999px;padding:7px 12px;font-size:13px;font-weight:600;}}
+        .profile-pill {{color:#15803d;background:#f0fdf4;border:1px solid #bbf7d0;}}
+        .clock-pill {{color:var(--accent);background:var(--soft);border:1px solid var(--border);}}
+        .page-title {{margin:4px 0 18px;}}
+        .page-title h1 {{font-size:27px;color:var(--text);margin:0;font-weight:700;}}
+        .panel {{padding:18px;margin:8px 0 16px;}}
+        .entry-card {{padding:14px 14px 8px;margin:10px 0;}}
+        .kpi-card {{height:100%;min-height:108px;padding:16px 18px;}}
+        .kpi-label {{font-size:13px;color:var(--muted);}}
+        .kpi-value {{font-size:25px;color:var(--text);font-weight:700;margin-top:6px;}}
+        .kpi-hint,.muted {{font-size:12px;color:var(--muted);}}
+        .timeline-card {{padding:14px;margin:8px 0;}}
+        .timeline-label {{font-size:12px;color:var(--muted);}}
+        .timeline-time {{font-size:15px;font-weight:600;color:var(--text);}}
+        .footer {{text-align:center;color:var(--muted);font-size:11px;padding:22px 0;}}
+        .badge {{display:inline-block;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:600;}}
+        .badge-late {{background:#fee2e2;color:#b91c1c;}}
+        .badge-normal {{background:#dcfce7;color:#166534;}}
+        .badge-wait {{background:#fef3c7;color:#92400e;}}
+        .badge-progress {{background:#fef9c3;color:#854d0e;}}
+        .badge-finished {{background:#dbeafe;color:#1d4ed8;}}
+        .badge-done {{background:#dcfce7;color:#166534;}}
+        div.stButton>button,div.stDownloadButton>button {{
             border-radius:10px !important;transition:transform .16s,box-shadow .16s;
-        }
-        div.stButton>button:hover,div.stDownloadButton>button:hover {
-            transform:translateY(-1px);box-shadow:0 7px 16px rgba(15,23,42,.1);
-        }
-        button[kind="primary"] {
+        }}
+        div.stButton>button:hover,div.stDownloadButton>button:hover {{
+            transform:translateY(-1px);box-shadow:0 7px 16px var(--shadow);
+        }}
+        button[kind="primary"] {{
             color:white !important;border:0 !important;
-            background:linear-gradient(110deg,#16a34a,#15803d) !important;
-        }
+            background:linear-gradient(110deg,var(--accent),var(--accent-hover)) !important;
+        }}
         div[data-testid="stTextInput"] input,div[data-testid="stNumberInput"] input,
         div[data-testid="stDateInput"] input,div[data-testid="stTimeInput"] input,
-        div[data-testid="stSelectbox"] div[data-baseweb="select"]>div {
-            border-radius:10px !important;
-        }
-        div[data-testid="stDataFrame"] {border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;}
+        div[data-testid="stSelectbox"] div[data-baseweb="select"]>div {{
+            border-radius:10px !important;background:var(--panel);color:var(--text);
+        }}
+        div[data-testid="stDataFrame"] {{border:1px solid var(--border);border-radius:12px;overflow:hidden;}}
         </style>
         """,
         unsafe_allow_html=True,
@@ -124,8 +169,8 @@ def apply_theme():
 
 def heading(title, subtitle=""):
     st.markdown(
-        f'<div class="page-title"><h1>{html.escape(title)}</h1>'
-        f'<p>{html.escape(subtitle)}</p></div>',
+        f'<div class="page-title"><h1>{html.escape(str(title))}</h1>'
+        f'<p>{html.escape(str(subtitle))}</p></div>',
         unsafe_allow_html=True,
     )
 
@@ -134,85 +179,90 @@ def now_thai():
     return datetime.now(BANGKOK).replace(microsecond=0)
 
 
-def timestamp_text(value):
-    if value is None or pd.isna(value) or str(value).strip() == "":
-        return "—"
+def parse_datetime(value):
+    if value is None or pd.isna(value) or not str(value).strip():
+        return None
     try:
-        dt = pd.to_datetime(value, errors="coerce")
-        if pd.isna(dt):
-            return "—"
-        if dt.tzinfo is None:
-            dt = dt.tz_localize(BANGKOK)
+        result = pd.to_datetime(value, errors="coerce")
+        if pd.isna(result):
+            return None
+        if result.tzinfo is None:
+            result = result.tz_localize(BANGKOK)
         else:
-            dt = dt.tz_convert(BANGKOK)
-        return dt.strftime("%Y-%m-%d %H:%M:%S")
-    except (ValueError, TypeError, AttributeError):
-        return "—"
-
-
-def elapsed_minutes(start, end):
-    if not start or not end:
-        return None
-    try:
-        a = pd.to_datetime(start)
-        b = pd.to_datetime(end)
-        if a.tzinfo is None:
-            a = a.tz_localize(BANGKOK)
-        if b.tzinfo is None:
-            b = b.tz_localize(BANGKOK)
-        return (b - a).total_seconds() / 60
-    except (ValueError, TypeError):
+            result = result.tz_convert(BANGKOK)
+        return result.to_pydatetime()
+    except (TypeError, ValueError, AttributeError):
         return None
 
 
-def duration_label(value):
+def format_datetime(value):
+    parsed = parse_datetime(value)
+    return parsed.strftime("%Y-%m-%d %H:%M:%S") if parsed else "—"
+
+
+def minutes_between(start, end):
+    start_dt, end_dt = parse_datetime(start), parse_datetime(end)
+    if not start_dt or not end_dt:
+        return None
+    return (end_dt - start_dt).total_seconds() / 60
+
+
+def duration_text(value):
     if value is None or pd.isna(value):
         return "—"
-    minutes = max(0, int(round(float(value))))
-    hours, mins = divmod(minutes, 60)
-    if hours and mins:
-        return f"{hours} ชม. {mins} นาที"
-    if hours:
-        return f"{hours} ชม."
-    return f"{mins} นาที"
+    try:
+        minutes = max(0, int(round(float(value))))
+    except (TypeError, ValueError, OverflowError):
+        return "—"
+    hours, remainder = divmod(minutes, 60)
+    if hours and remainder:
+        return f"{hours} ชม. {remainder} นาที"
+    return f"{hours} ชม." if hours else f"{remainder} นาที"
 
 
-def status_of(row):
-    if row.get("returned_at"):
-        return "✅ รับ PK คืนแล้ว"
-    if row.get("issued_at"):
-        return "🔵 จ่าย PK แล้ว"
-    if row.get("cut_at"):
-        return "🟡 กำลังตัดของ"
-    if row.get("received_at"):
-        return "🟠 รับใบเบิกแล้ว"
-    return "⚪ รอรับใบเบิก"
+def is_late(created_at):
+    parsed = parse_datetime(created_at)
+    return bool(parsed and parsed.time() > CUTOFF_TIME)
 
 
-def progress_of(row):
-    if row.get("returned_at"):
+def request_status(row):
+    if str(row.get("cancelled_at") or "").strip():
+        return "🔴 ยกเลิก"
+    if str(row.get("handover_time") or "").strip():
+        return "✅ ส่งมอบแล้ว"
+    if str(row.get("finish_pick_time") or "").strip():
+        return "🔵 จัดเสร็จ / รอส่งมอบ"
+    if str(row.get("start_pick_time") or "").strip():
+        return "🟡 กำลังจัด"
+    return "🟠 รอจัด"
+
+
+def progress_percent(row):
+    if row.get("handover_time"):
         return 100
-    if row.get("issued_at"):
+    if row.get("finish_pick_time"):
         return 75
-    if row.get("cut_at"):
+    if row.get("start_pick_time"):
         return 50
-    if row.get("received_at"):
+    if row.get("created_at"):
         return 25
     return 0
 
 
-def beep():
+def play_click():
     components.html(
         """
         <script>
         try {
-          const c=new(window.AudioContext||window.webkitAudioContext)();
-          const o=c.createOscillator(),g=c.createGain();
-          o.type="sine"; o.frequency.setValueAtTime(760,c.currentTime);
-          g.gain.setValueAtTime(.08,c.currentTime);
-          g.gain.exponentialRampToValueAtTime(.005,c.currentTime+.05);
-          o.connect(g);g.connect(c.destination);o.start();o.stop(c.currentTime+.05);
-          o.onended=()=>c.close();
+          const ctx=new(window.AudioContext||window.webkitAudioContext)();
+          const osc=ctx.createOscillator(),gain=ctx.createGain();
+          osc.type="sine";
+          osc.frequency.setValueAtTime(760,ctx.currentTime);
+          osc.frequency.exponentialRampToValueAtTime(420,ctx.currentTime+.045);
+          gain.gain.setValueAtTime(.08,ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(.006,ctx.currentTime+.05);
+          osc.connect(gain);gain.connect(ctx.destination);osc.start();osc.stop(ctx.currentTime+.05);
+          osc.onended=()=>ctx.close();
         } catch(e) {}
         </script>
         """,
@@ -220,17 +270,17 @@ def beep():
     )
 
 
-def topbar():
+def render_topbar():
     components.html(
         """
         <div style="text-align:right;color:#15803d;font:600 13px Arial">
-          <span id="thai-clock">เวลาไทย</span>
+          <span id="clock">เวลาไทย</span>
         </div>
         <script>
-        const el=document.getElementById('thai-clock');
+        const clock=document.getElementById("clock");
         function tick(){
-          el.textContent=new Intl.DateTimeFormat('th-TH',{
-            timeZone:'Asia/Bangkok',dateStyle:'medium',timeStyle:'medium'
+          clock.textContent=new Intl.DateTimeFormat("th-TH",{
+            timeZone:"Asia/Bangkok",dateStyle:"medium",timeStyle:"medium"
           }).format(new Date());
         }
         tick();setInterval(tick,1000);
@@ -239,13 +289,14 @@ def topbar():
         height=34,
     )
     st.markdown(
-        f"""
+        """
         <div class="topbar">
-          <div>
-            <div class="brand">📦 PK OUTPUT WORK PROGRESS</div>
-            <div class="brand-subtitle">Packaging Output Work Flow CheckList</div>
+          <div><div class="brand">📦 SMART WAREHOUSE</div>
+          <div class="brand-subtitle">Requisition · Picking · Handover · Returns</div></div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <span class="pill clock-pill">เวลาไทย · Asia/Bangkok</span>
+            <span class="pill profile-pill">● Administrator</span>
           </div>
-          <span class="pill">● {DISPLAY_NAME}</span>
         </div>
         """,
         unsafe_allow_html=True,
@@ -253,7 +304,7 @@ def topbar():
 
 
 # ============================================================
-# SQLite
+# SQLite / Schema migration
 # ============================================================
 
 def connect_db():
@@ -267,20 +318,26 @@ def init_db():
     try:
         conn.execute(
             """
-            CREATE TABLE IF NOT EXISTS pk_requests (
+            CREATE TABLE IF NOT EXISTS requisitions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                request_date TEXT NOT NULL DEFAULT '',
-                pk_number TEXT NOT NULL UNIQUE,
-                product_name TEXT NOT NULL DEFAULT '',
+                job_number TEXT NOT NULL DEFAULT '',
+                department TEXT NOT NULL DEFAULT '',
+                line TEXT NOT NULL DEFAULT '',
+                item_name TEXT NOT NULL DEFAULT '',
                 quantity REAL NOT NULL DEFAULT 0,
-                lot_number TEXT NOT NULL DEFAULT '',
-                requester TEXT NOT NULL DEFAULT '',
-                production_line TEXT NOT NULL DEFAULT '',
-                notes TEXT NOT NULL DEFAULT '',
-                received_at TEXT NOT NULL DEFAULT '',
-                cut_at TEXT NOT NULL DEFAULT '',
-                issued_at TEXT NOT NULL DEFAULT '',
-                returned_at TEXT NOT NULL DEFAULT '',
+                issued_qty REAL NOT NULL DEFAULT 0,
+                backorder_qty REAL NOT NULL DEFAULT 0,
+                fg_qty REAL NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT '',
+                start_pick_time TEXT NOT NULL DEFAULT '',
+                finish_pick_time TEXT NOT NULL DEFAULT '',
+                handover_time TEXT NOT NULL DEFAULT '',
+                pd_receiver TEXT NOT NULL DEFAULT '',
+                cancelled_at TEXT NOT NULL DEFAULT '',
+                cancelled_by TEXT NOT NULL DEFAULT '',
+                cancel_reason TEXT NOT NULL DEFAULT '',
+                return_type TEXT NOT NULL DEFAULT '',
+                return_note TEXT NOT NULL DEFAULT '',
                 created_by TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL DEFAULT ''
             )
@@ -288,241 +345,497 @@ def init_db():
         )
         conn.commit()
 
+        # เพิ่มคอลัมน์ที่ยังไม่มีในฐานข้อมูลเดิม
         required = {
-            "request_date": "TEXT NOT NULL DEFAULT ''",
-            "pk_number": "TEXT NOT NULL DEFAULT ''",
-            "product_name": "TEXT NOT NULL DEFAULT ''",
+            "job_number": "TEXT NOT NULL DEFAULT ''",
+            "department": "TEXT NOT NULL DEFAULT ''",
+            "line": "TEXT NOT NULL DEFAULT ''",
+            "item_name": "TEXT NOT NULL DEFAULT ''",
             "quantity": "REAL NOT NULL DEFAULT 0",
-            "lot_number": "TEXT NOT NULL DEFAULT ''",
-            "requester": "TEXT NOT NULL DEFAULT ''",
-            "production_line": "TEXT NOT NULL DEFAULT ''",
-            "notes": "TEXT NOT NULL DEFAULT ''",
-            "received_at": "TEXT NOT NULL DEFAULT ''",
-            "cut_at": "TEXT NOT NULL DEFAULT ''",
-            "issued_at": "TEXT NOT NULL DEFAULT ''",
-            "returned_at": "TEXT NOT NULL DEFAULT ''",
+            "issued_qty": "REAL NOT NULL DEFAULT 0",
+            "backorder_qty": "REAL NOT NULL DEFAULT 0",
+            "fg_qty": "REAL NOT NULL DEFAULT 0",
+            "created_at": "TEXT NOT NULL DEFAULT ''",
+            "start_pick_time": "TEXT NOT NULL DEFAULT ''",
+            "finish_pick_time": "TEXT NOT NULL DEFAULT ''",
+            "handover_time": "TEXT NOT NULL DEFAULT ''",
+            "pd_receiver": "TEXT NOT NULL DEFAULT ''",
+            "cancelled_at": "TEXT NOT NULL DEFAULT ''",
+            "cancelled_by": "TEXT NOT NULL DEFAULT ''",
+            "cancel_reason": "TEXT NOT NULL DEFAULT ''",
+            "return_type": "TEXT NOT NULL DEFAULT ''",
+            "return_note": "TEXT NOT NULL DEFAULT ''",
             "created_by": "TEXT NOT NULL DEFAULT ''",
             "updated_at": "TEXT NOT NULL DEFAULT ''",
         }
         existing = {
-            row["name"] for row in conn.execute("PRAGMA table_info(pk_requests)")
+            row["name"] for row in conn.execute("PRAGMA table_info(requisitions)")
         }
-        for name, definition in required.items():
-            if name not in existing:
-                conn.execute(f"ALTER TABLE pk_requests ADD COLUMN {name} {definition}")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_pk_date ON pk_requests(request_date)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_pk_line ON pk_requests(production_line)")
+        legacy_aliases = {
+            "job_number": ("job_id", "job"),
+            "department": ("dept", "department_name"),
+            "line": ("production_line", "line_name"),
+            "item_name": ("product", "item"),
+            "quantity": ("requested_qty", "qty", "amount"),
+            "created_at": ("received_at", "received_time"),
+        }
+        for column, definition in required.items():
+            if column not in existing:
+                conn.execute(f"ALTER TABLE requisitions ADD COLUMN {column} {definition}")
+        conn.commit()
+
+        existing = {
+            row["name"] for row in conn.execute("PRAGMA table_info(requisitions)")
+        }
+        for target, candidates in legacy_aliases.items():
+            for old_column in candidates:
+                if old_column in existing:
+                    conn.execute(
+                        f"""UPDATE requisitions
+                            SET {target}=COALESCE(NULLIF({target},''),{old_column},'')
+                            WHERE {old_column} IS NOT NULL"""
+                    )
+
+        conn.execute(
+            """UPDATE requisitions
+               SET backorder_qty=MAX(COALESCE(quantity,0)-COALESCE(issued_qty,0),0)"""
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_req_job ON requisitions(job_number)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_req_created ON requisitions(created_at)")
+        conn.commit()
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS returns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                requisition_id INTEGER NOT NULL,
+                return_type TEXT NOT NULL,
+                quantity REAL NOT NULL DEFAULT 0,
+                note TEXT NOT NULL DEFAULT '',
+                returned_at TEXT NOT NULL,
+                created_by TEXT NOT NULL DEFAULT '',
+                FOREIGN KEY(requisition_id) REFERENCES requisitions(id)
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_returns_req ON returns(requisition_id)")
         conn.commit()
     finally:
         conn.close()
 
 
-def load_requests():
+def load_data():
     conn = connect_db()
     try:
-        return pd.read_sql_query(
-            "SELECT * FROM pk_requests ORDER BY request_date DESC,id DESC",
+        df = pd.read_sql_query(
+            """
+            SELECT r.*,
+                   COALESCE(x.returned_qty,0) AS returned_qty,
+                   COALESCE(x.good_return_qty,0) AS good_return_qty,
+                   COALESCE(x.waste_return_qty,0) AS waste_return_qty
+            FROM requisitions r
+            LEFT JOIN (
+                SELECT requisition_id,
+                       SUM(quantity) AS returned_qty,
+                       SUM(CASE WHEN return_type='PD-RET' THEN quantity ELSE 0 END) AS good_return_qty,
+                       SUM(CASE WHEN return_type='PD-WASTE' THEN quantity ELSE 0 END) AS waste_return_qty
+                FROM returns GROUP BY requisition_id
+            ) x ON x.requisition_id=r.id
+            ORDER BY r.created_at DESC,r.id DESC
+            """,
             conn,
         )
     finally:
         conn.close()
 
+    if not df.empty:
+        numeric = [
+            "quantity", "issued_qty", "backorder_qty", "fg_qty",
+            "returned_qty", "good_return_qty", "waste_return_qty",
+        ]
+        for column in numeric:
+            df[column] = pd.to_numeric(df[column], errors="coerce").fillna(0)
+        df["status"] = df.apply(lambda row: request_status(row.to_dict()), axis=1)
+        df["late"] = df["created_at"].apply(is_late)
+        df["processing_minutes"] = df.apply(
+            lambda row: minutes_between(row.get("start_pick_time"), row.get("finish_pick_time")),
+            axis=1,
+        )
+        df["waiting_pd_minutes"] = df.apply(
+            lambda row: minutes_between(row.get("finish_pick_time"), row.get("handover_time")),
+            axis=1,
+        )
+        df["warehouse_total_minutes"] = df.apply(
+            lambda row: minutes_between(row.get("created_at"), row.get("finish_pick_time")),
+            axis=1,
+        )
+        # ใช้ยอดจ่ายจริงหักของคืนทั้งหมด เทียบกับ FG ที่ผลิตได้
+        df["net_pk_used"] = (df["issued_qty"] - df["returned_qty"]).clip(lower=0)
+        df["variance_pct"] = df.apply(
+            lambda row: (
+                ((row["net_pk_used"] - row["fg_qty"]) / row["fg_qty"] * 100)
+                if row["fg_qty"] > 0 else None
+            ),
+            axis=1,
+        )
+    else:
+        for column in [
+            "status", "late", "processing_minutes", "waiting_pd_minutes",
+            "warehouse_total_minutes", "returned_qty", "good_return_qty",
+            "waste_return_qty", "net_pk_used", "variance_pct",
+        ]:
+            df[column] = pd.Series(dtype="object")
+    return df
 
-def save_request(row, request_date):
-    pk_number = str(row.get("pk_number", "")).strip()
-    if not pk_number:
-        return False, "กรุณาระบุ PK No."
 
-    line = row.get("production_line", "")
-    if line == "อื่นๆ":
-        line = str(row.get("custom_line", "")).strip()
+def insert_request(item, created_at):
+    job_number = str(item.get("job_number", "")).strip()
+    department = str(item.get("department", "")).strip()
+    line = str(item.get("line", "")).strip() if department == "PD" else ""
+    quantity = max(0, float(item.get("quantity") or 0))
+    issued_qty = max(0, float(item.get("issued_qty") or 0))
+    backorder = max(quantity - issued_qty, 0)
+
+    if not job_number:
+        return False, "กรุณาระบุรหัส JOB"
 
     conn = connect_db()
     try:
         conn.execute(
             """
-            INSERT INTO pk_requests (
-                request_date,pk_number,product_name,quantity,lot_number,
-                requester,production_line,notes,received_at,created_by,updated_at
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            INSERT INTO requisitions (
+                job_number,department,line,item_name,quantity,issued_qty,backorder_qty,
+                fg_qty,created_at,created_by,updated_at
+            ) VALUES (?,?,?,?,?,?,?,0,?,?,?)
             """,
             (
-                request_date.isoformat(),
-                pk_number,
-                str(row.get("product_name", "")).strip(),
-                float(row.get("quantity") or 0),
-                str(row.get("lot_number", "")).strip(),
-                str(row.get("requester", "")).strip(),
-                str(line or "").strip(),
-                str(row.get("notes", "")).strip(),
-                now_thai().isoformat(sep=" ", timespec="seconds"),
-                DISPLAY_NAME,
+                job_number, department, line, str(item.get("item_name", "")).strip(),
+                quantity, issued_qty, backorder, created_at, DISPLAY_NAME,
                 now_thai().isoformat(sep=" ", timespec="seconds"),
             ),
         )
         conn.commit()
         return True, "บันทึกแล้ว"
     except sqlite3.IntegrityError:
-        return False, f"PK No. {pk_number} มีในระบบแล้ว"
+        return False, f"บันทึก JOB {job_number} ไม่สำเร็จ เนื่องจากข้อมูลซ้ำ"
     except sqlite3.Error as exc:
-        return False, f"บันทึกไม่สำเร็จ: {exc}"
+        return False, str(exc)
     finally:
         conn.close()
 
 
-def update_stage(request_id, column, value):
-    allowed = {"received_at", "cut_at", "issued_at", "returned_at"}
-    if column not in allowed:
-        return False
-
+def update_requisition_times(
+    request_id,
+    start_pick_time=None,
+    finish_pick_time=None,
+    issued_qty=None,
+    handover_time=None,
+    pd_receiver=None,
+):
+    """อัปเดตเวลา/ยอดจ่าย และตรวจผลด้วย cursor.rowcount"""
     conn = connect_db()
     try:
-        cursor = conn.execute(
-            f"UPDATE pk_requests SET {column}=?,updated_at=? WHERE id=?",
-            (
-                value or "",
-                now_thai().isoformat(sep=" ", timespec="seconds"),
-                int(request_id),
-            ),
-        )
-        conn.commit()
-        return cursor.rowcount > 0
-    finally:
-        conn.close()
+        old = conn.execute(
+            "SELECT * FROM requisitions WHERE id=?",
+            (int(request_id),),
+        ).fetchone()
+        if not old:
+            return False
 
+        start_value = start_pick_time if start_pick_time is not None else old["start_pick_time"]
+        finish_value = finish_pick_time if finish_pick_time is not None else old["finish_pick_time"]
+        handover_value = handover_time if handover_time is not None else old["handover_time"]
+        issue_value = float(issued_qty) if issued_qty is not None else float(old["issued_qty"] or 0)
+        backorder = max(float(old["quantity"] or 0) - issue_value, 0)
 
-def update_details(request_id, data):
-    conn = connect_db()
-    try:
         cursor = conn.execute(
             """
-            UPDATE pk_requests
-            SET request_date=?,pk_number=?,product_name=?,quantity=?,lot_number=?,
-                requester=?,production_line=?,notes=?,updated_at=?
+            UPDATE requisitions
+            SET start_pick_time=?,finish_pick_time=?,handover_time=?,pd_receiver=?,
+                issued_qty=?,backorder_qty=?,updated_at=?
             WHERE id=?
             """,
             (
-                data["request_date"],
-                data["pk_number"].strip(),
-                data["product_name"].strip(),
-                float(data["quantity"]),
-                data["lot_number"].strip(),
-                data["requester"].strip(),
-                data["production_line"].strip(),
-                data["notes"].strip(),
+                start_value or "",
+                finish_value or "",
+                handover_value or "",
+                pd_receiver if pd_receiver is not None else old["pd_receiver"],
+                issue_value,
+                backorder,
                 now_thai().isoformat(sep=" ", timespec="seconds"),
                 int(request_id),
             ),
         )
         conn.commit()
         return cursor.rowcount > 0
-    except sqlite3.IntegrityError:
-        return False
     finally:
         conn.close()
 
 
-def delete_request(request_id):
+def save_cancellation(request_id, cancelled_by, reason):
     conn = connect_db()
     try:
-        cursor = conn.execute("DELETE FROM pk_requests WHERE id=?", (int(request_id),))
+        cursor = conn.execute(
+            """UPDATE requisitions
+               SET cancelled_at=?,cancelled_by=?,cancel_reason=?,updated_at=?
+               WHERE id=?""",
+            (
+                now_thai().isoformat(sep=" ", timespec="seconds"),
+                cancelled_by.strip(),
+                reason.strip(),
+                now_thai().isoformat(sep=" ", timespec="seconds"),
+                int(request_id),
+            ),
+        )
         conn.commit()
         return cursor.rowcount > 0
     finally:
         conn.close()
 
 
+def save_fg_quantity(request_id, fg_quantity):
+    conn = connect_db()
+    try:
+        cursor = conn.execute(
+            "UPDATE requisitions SET fg_qty=?,updated_at=? WHERE id=?",
+            (
+                max(0, float(fg_quantity)),
+                now_thai().isoformat(sep=" ", timespec="seconds"),
+                int(request_id),
+            ),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+    finally:
+        conn.close()
+
+
+def add_return(request_id, return_type, quantity, note):
+    if return_type not in ("PD-RET", "PD-WASTE") or float(quantity) <= 0:
+        return False, "เลือกประเภทคืนและระบุจำนวนที่มากกว่า 0"
+    conn = connect_db()
+    try:
+        conn.execute(
+            """
+            INSERT INTO returns (requisition_id,return_type,quantity,note,returned_at,created_by)
+            VALUES (?,?,?,?,?,?)
+            """,
+            (
+                int(request_id),
+                return_type,
+                float(quantity),
+                note.strip(),
+                now_thai().isoformat(sep=" ", timespec="seconds"),
+                DISPLAY_NAME,
+            ),
+        )
+        conn.execute(
+            """UPDATE requisitions SET return_type=?,return_note=?,updated_at=? WHERE id=?""",
+            (
+                return_type,
+                note.strip(),
+                now_thai().isoformat(sep=" ", timespec="seconds"),
+                int(request_id),
+            ),
+        )
+        conn.commit()
+        return True, "บันทึกการคืนสินค้าแล้ว"
+    except sqlite3.Error as exc:
+        return False, str(exc)
+    finally:
+        conn.close()
+
+
+def load_returns():
+    conn = connect_db()
+    try:
+        return pd.read_sql_query(
+            """
+            SELECT x.id,x.requisition_id,x.return_type,x.quantity,x.note,x.returned_at,
+                   r.job_number,r.item_name,r.lot_number
+            FROM returns x JOIN requisitions r ON r.id=x.requisition_id
+            ORDER BY x.returned_at DESC
+            """,
+            conn,
+        )
+    finally:
+        conn.close()
+
+
 # ============================================================
-# Data view, search and export
+# Filtering, tables, exports and timeline
 # ============================================================
 
-def enrich_data(df):
-    if df.empty:
-        return df.copy()
-    result = df.copy()
-    result["สถานะ"] = result.apply(lambda r: status_of(r.to_dict()), axis=1)
-    result["Progress (%)"] = result.apply(lambda r: progress_of(r.to_dict()), axis=1)
-    result["เวลารับใบเบิก"] = result["received_at"].apply(timestamp_text)
-    result["เวลาตัดของ C-Smile"] = result["cut_at"].apply(timestamp_text)
-    result["เวลาจ่าย PK"] = result["issued_at"].apply(timestamp_text)
-    result["เวลารับคืน PK"] = result["returned_at"].apply(timestamp_text)
-    result["เวลารับใบเบิกถึงจ่าย PK (นาที)"] = result.apply(
-        lambda r: elapsed_minutes(r.get("received_at"), r.get("issued_at")), axis=1
-    )
-    result["เวลาเบิก-จ่าย PK"] = result[
-        "เวลารับใบเบิกถึงจ่าย PK (นาที)"
-    ].apply(duration_label)
-    return result
-
-
-def filter_data(df, query="", start_date=None, end_date=None, line=None):
+def filter_data(df, query="", start_date=None, end_date=None, department=None):
     if df is None or df.empty:
         return pd.DataFrame(columns=(df.columns if df is not None else []))
+
     result = df.copy()
+    dates = pd.to_datetime(result["created_at"], errors="coerce")
+    try:
+        if dates.dt.tz is not None:
+            dates = dates.dt.tz_convert(BANGKOK).dt.tz_localize(None)
+    except (AttributeError, TypeError):
+        pass
 
     if start_date:
-        dates = pd.to_datetime(result["request_date"], errors="coerce").dt.date
-        result = result.loc[dates.loc[result.index] >= start_date]
+        result = result.loc[dates.loc[result.index].dt.date >= start_date]
     if end_date:
-        dates = pd.to_datetime(result["request_date"], errors="coerce").dt.date
-        result = result.loc[dates.loc[result.index] <= end_date]
-    if line and line != "ทั้งหมด":
-        result = result.loc[result["production_line"] == line]
+        result = result.loc[dates.loc[result.index].dt.date <= end_date]
+    if department and department != "ทั้งหมด":
+        result = result.loc[result["department"] == department]
+
     search = str(query or "").strip().casefold()
     if search:
-        cols = ["pk_number", "product_name", "lot_number", "requester", "production_line", "notes"]
-        mask = result[cols].fillna("").astype(str).apply(
-            lambda col: col.str.casefold().str.contains(search, regex=False)
-        ).any(axis=1)
-        result = result.loc[mask]
+        columns = [
+            c for c in ["job_number", "department", "line", "item_name", "lot_number", "pd_receiver"]
+            if c in result.columns
+        ]
+        if columns:
+            mask = result[columns].fillna("").astype(str).apply(
+                lambda col: col.str.casefold().str.contains(search, regex=False)
+            ).any(axis=1)
+            result = result.loc[mask]
     return result.copy()
 
 
-def export_frame(df):
-    view = enrich_data(df)
-    if view.empty:
-        return pd.DataFrame(columns=[
-            "วันที่", "PK No.", "Product Name", "จำนวน (ชิ้น)", "Lot No.",
-            "ผู้เบิก", "Line ผลิต", "หมายเหตุ", "เวลารับใบเบิก",
-            "เวลาตัดของจากระบบ C-Smile", "เวลาจ่าย PK ให้ฝ่ายผลิต",
-            "รับ PK คืนจากผลิต", "สถานะ", "ความคืบหน้า (%)",
-            "รวมเวลาเบิก-จ่าย (นาที)",
-        ])
+def render_filters(df, prefix):
+    today = now_thai().date()
+    c1, c2, c3 = st.columns([1, 1, 2])
+    with c1:
+        start = st.date_input(
+            "ตั้งแต่วันที่", today - timedelta(days=30), key=f"{prefix}_start"
+        )
+    with c2:
+        end = st.date_input("ถึงวันที่", today, key=f"{prefix}_end")
+    with c3:
+        query = st.text_input(
+            "🔎 ค้นหา JOB / แผนก / สินค้า / Lot / ผู้รับ",
+            key=f"{prefix}_search",
+        )
+    return filter_data(df, query, start, end)
 
-    return pd.DataFrame({
-        "วันที่": view["request_date"],
-        "PK No.": view["pk_number"],
-        "Product Name": view["product_name"],
-        "จำนวน (ชิ้น)": view["quantity"],
-        "Lot No.": view["lot_number"],
-        "ผู้เบิก": view["requester"],
-        "Line ผลิต": view["production_line"],
-        "หมายเหตุ": view["notes"],
-        "เวลารับใบเบิก": view["เวลารับใบเบิก"],
-        "เวลาตัดของจากระบบ C-Smile": view["เวลาตัดของ C-Smile"],
-        "เวลาจ่าย PK ให้ฝ่ายผลิต": view["เวลาจ่าย PK"],
-        "รับ PK คืนจากผลิต": view["เวลารับคืน PK"],
+
+def display_table(df, key):
+    if df.empty:
+        st.info("ยังไม่มีข้อมูลในเงื่อนไขที่เลือก")
+        return
+    view = df.copy()
+    view["สถานะ"] = view.apply(lambda r: request_status(r.to_dict()), axis=1)
+    view["ความคืบหน้า (%)"] = view.apply(lambda r: progress_percent(r.to_dict()), axis=1)
+    view["เวลารับใบเบิก"] = view["created_at"].apply(format_datetime)
+    view["เริ่มจัด"] = view["start_pick_time"].apply(format_datetime)
+    view["จัดเสร็จ"] = view["finish_pick_time"].apply(format_datetime)
+    view["ส่งมอบ"] = view["handover_time"].apply(format_datetime)
+    view["เวลาจัด"] = view["processing_minutes"].apply(duration_text)
+    view["เวลารอส่งมอบ"] = view["waiting_pd_minutes"].apply(duration_text)
+    view["ค้างส่ง"] = view["backorder_qty"].apply(lambda v: f"ค้างส่ง {v:g} ชิ้น" if v else "—")
+
+    show = pd.DataFrame({
+        "JOB": view["job_number"],
+        "แผนก": view["department"],
+        "ไลน์": view["line"],
+        "สินค้า": view["item_name"],
+        "ยอดเบิก": view["quantity"],
+        "จ่ายจริง": view["issued_qty"],
+        "ค้างส่ง": view["ค้างส่ง"],
         "สถานะ": view["สถานะ"],
-        "ความคืบหน้า (%)": view["Progress (%)"],
-        "รวมเวลาเบิก-จ่าย (นาที)": view["เวลารับใบเบิกถึงจ่าย PK (นาที)"],
+        "Progress": view["ความคืบหน้า (%)"],
+        "รับใบเบิก": view["เวลารับใบเบิก"],
+        "เริ่มจัด": view["เริ่มจัด"],
+        "จัดเสร็จ": view["จัดเสร็จ"],
+        "ส่งมอบ": view["ส่งมอบ"],
+        "เวลาจัด": view["เวลาจัด"],
+        "เวลารอ PD": view["เวลารอส่งมอบ"],
+    })
+    st.dataframe(show, use_container_width=True, hide_index=True, key=key)
+
+
+def export_frame(df):
+    if df.empty:
+        return pd.DataFrame()
+    out = df.copy()
+    return pd.DataFrame({
+        "เลขที่ JOB": out["job_number"],
+        "แผนก": out["department"],
+        "ไลน์ผลิต": out["line"],
+        "รายการสินค้า": out["item_name"],
+        "ยอดเบิก": out["quantity"],
+        "จำนวนจ่ายจริง": out["issued_qty"],
+        "จำนวนค้างส่ง": out["backorder_qty"],
+        "ยอดผลิต FG": out["fg_qty"],
+        "ยอดคืนทั้งหมด": out["returned_qty"],
+        "คืนของดี PD-RET": out["good_return_qty"],
+        "คืนของเสีย PD-WASTE": out["waste_return_qty"],
+        "ผู้รับมอบ": out["pd_receiver"],
+        "เวลารับใบเบิก": out["created_at"].apply(format_datetime),
+        "เวลาเริ่มจัด": out["start_pick_time"].apply(format_datetime),
+        "เวลาจัดเสร็จ": out["finish_pick_time"].apply(format_datetime),
+        "เวลาส่งมอบ": out["handover_time"].apply(format_datetime),
+        "สถานะ": out.apply(lambda r: request_status(r.to_dict()), axis=1),
+        "หมายเหตุคืน": out["return_note"],
+        "ผู้สั่งยกเลิก": out["cancelled_by"],
+        "สาเหตุยกเลิก": out["cancel_reason"],
     })
 
 
-def excel_bytes(df):
-    output = BytesIO()
-    with pd.ExcelWriter(output, engine="openpyxl") as writer:
-        df.to_excel(writer, index=False, sheet_name="PK Work Progress")
-        ws = writer.sheets["PK Work Progress"]
-        ws.freeze_panes = "A2"
-        ws.auto_filter.ref = ws.dimensions
-        for cells in ws.columns:
-            width = max(
-                (len(str(cell.value)) for cell in cells if cell.value is not None),
+def make_excel(data):
+    buffer = BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        data.to_excel(writer, index=False, sheet_name="รายงานคลังสินค้า")
+        sheet = writer.sheets["รายงานคลังสินค้า"]
+        sheet.freeze_panes = "A2"
+        sheet.auto_filter.ref = sheet.dimensions
+        for cells in sheet.columns:
+            longest = max(
+                (len(str(c.value)) for c in cells if c.value is not None),
                 default=10,
             )
-            ws.column_dimensions[cells[0].column_letter].width = min(max(width + 2, 12), 48)
-    output.seek(0)
-    return output.getvalue()
+            sheet.column_dimensions[cells[0].column_letter].width = min(max(longest + 2, 12), 45)
+    buffer.seek(0)
+    return buffer.getvalue()
+
+
+def timeline_dialog(record):
+    @st.dialog("📄 Timeline Slip", width="large")
+    def show():
+        st.markdown(
+            f"""<div class="panel"><b style="font-size:20px">JOB {html.escape(str(record['job_number']))}</b><br>
+            {html.escape(str(record['item_name'] or ''))} · จำนวนเบิก {record['quantity']:g}
+            · จ่ายจริง {record['issued_qty']:g} · ค้างส่ง {record['backorder_qty']:g}</div>""",
+            unsafe_allow_html=True,
+        )
+        milestones = [
+            ("📥", "T1 · รับใบเบิก", record.get("created_at")),
+            ("⏱️", "T2 · เริ่มจัดของ", record.get("start_pick_time")),
+            ("📦", "T3 · จัดเสร็จ / วาง Staging", record.get("finish_pick_time")),
+            ("🟢", f"T4 · ส่งมอบสำเร็จ · {record.get('pd_receiver') or 'ยังไม่ส่งมอบ'}",
+             record.get("handover_time")),
+        ]
+        for icon, label, value in milestones:
+            st.markdown(
+                f"""<div class="timeline-card">{icon}
+                <div class="timeline-label">{html.escape(label)}</div>
+                <div class="timeline-time">{html.escape(format_datetime(value))}</div></div>""",
+                unsafe_allow_html=True,
+            )
+
+        st.markdown(
+            f"""<div class="panel">
+            <b>เวลาจัดฝั่งคลัง (T2 → T3):</b> {duration_text(record.get('processing_minutes'))}<br>
+            <b>เวลารอ PD รับ (T3 → T4):</b> {duration_text(record.get('waiting_pd_minutes'))}<br>
+            <b>ยอดค้างส่ง:</b> {record.get('backorder_qty', 0):g} ชิ้น
+            </div>""",
+            unsafe_allow_html=True,
+        )
+        if record.get("cancelled_at"):
+            st.error(
+                f"ยกเลิกโดย {record.get('cancelled_by') or '—'} · "
+                f"{record.get('cancel_reason') or 'ไม่ระบุสาเหตุ'}"
+            )
+        if st.button("ปิด", key=f"timeline_close_{record['id']}"):
+            st.rerun()
+    show()
 
 
 # ============================================================
@@ -534,344 +847,370 @@ def login_page():
     _, center, _ = st.columns([1, 1.1, 1])
     with center:
         st.markdown(
-            '<div class="panel"><div class="brand">📦 PK OUTPUT WORK PROGRESS</div>'
+            '<div class="panel"><div class="brand">📦 SMART WAREHOUSE</div>'
             '<div class="muted">เข้าสู่ระบบ</div></div>',
             unsafe_allow_html=True,
         )
         with st.form("login_form"):
-            user = st.text_input("Username", key="login_user")
+            username = st.text_input("Username", key="login_username")
             password = st.text_input("Password", type="password", key="login_password")
-            submit = st.form_submit_button("เข้าสู่ระบบ", type="primary", use_container_width=True)
-        if submit:
-            if user == USERNAME and password == PASSWORD:
+            submitted = st.form_submit_button(
+                "เข้าสู่ระบบ", type="primary", use_container_width=True
+            )
+        if submitted:
+            if username == USERNAME and password == PASSWORD:
                 st.session_state["authenticated"] = True
                 st.rerun()
             st.error("Username หรือ Password ไม่ถูกต้อง")
 
 
 # ============================================================
-# หน้า 1: บันทึกหลายรายการ
+# หน้า 1 · บันทึกหลายรายการพร้อม Backorder
 # ============================================================
 
 def init_entry_rows():
     if "entry_rows" not in st.session_state:
-        st.session_state["entry_rows"] = ["r1"]
+        st.session_state["entry_rows"] = ["row_1"]
         st.session_state["entry_counter"] = 2
 
 
-def add_entry():
+def add_entry_row():
     number = st.session_state["entry_counter"]
-    st.session_state["entry_rows"].append(f"r{number}")
+    st.session_state["entry_rows"].append(f"row_{number}")
     st.session_state["entry_counter"] = number + 1
 
 
-def remove_entry(row_key):
+def remove_entry_row(row_id):
     rows = st.session_state["entry_rows"]
-    if len(rows) > 1 and row_key in rows:
-        rows.remove(row_key)
+    if len(rows) > 1 and row_id in rows:
+        rows.remove(row_id)
 
 
 def page_input():
-    heading(
-        "📝 บันทึกใบเบิก",
-        "กรอกข้อมูล PK No. และรายการสินค้าแต่ละแถว แล้วบันทึกรับเรื่องพร้อมกัน",
-    )
+    heading("📝 บันทึกใบเบิก", "กรอกหลาย JOB และหลายรายการสินค้าในครั้งเดียว")
     init_entry_rows()
 
-    headers = st.columns([2, 4, 1.5, 1.5, 2, 1.2, 1])
+    if st.button("➕ เพิ่มรายการเบิก", key="add_request_row"):
+        play_click()
+        add_entry_row()
+        st.rerun()
+
+    st.caption("ใส่จำนวนเบิกและจำนวนจ่ายจริง ระบบคำนวณจำนวนค้างส่งให้อัตโนมัติ")
+
+    headers = st.columns([2, 1.7, 1.5, 3.5, 1.5, 1.5, 1])
     for col, label in zip(
         headers,
-        ["PK No.", "Product Name", "จำนวน", "Lot No.", "ผู้เบิก", "Line ผลิต", "ลบ"],
+        ["รหัส JOB", "แผนก", "ไลน์ผลิต", "รายการสินค้า", "จำนวนเบิก", "จ่ายจริง", "ลบ"],
     ):
         with col:
             st.markdown(f"**{label}**")
 
-    request_date = st.date_input("วันที่เบิก", value=now_thai().date(), key="entry_date")
-    rows_to_save = []
-
-    for index, row_key in enumerate(st.session_state["entry_rows"], start=1):
+    rows_data = []
+    for index, row_id in enumerate(st.session_state["entry_rows"], start=1):
         st.markdown('<div class="entry-card">', unsafe_allow_html=True)
-        cols = st.columns([2, 4, 1.5, 1.5, 2, 1.2, 1])
+        cols = st.columns([2, 1.7, 1.5, 3.5, 1.5, 1.5, 1])
 
         with cols[0]:
-            pk_number = st.text_input(
-                "PK No.", key=f"pk_number_{row_key}",
-                placeholder="PK2607-0034", label_visibility="collapsed",
+            job = st.text_input(
+                "รหัส JOB", key=f"job_{row_id}", placeholder="JOB-6901",
+                label_visibility="collapsed",
             )
         with cols[1]:
+            dept_key = f"dept_{row_id}"
+            if dept_key not in st.session_state:
+                old_dept = st.session_state.get("last_department", "PD")
+                st.session_state[dept_key] = old_dept if old_dept in DEPARTMENTS else "PD"
+            department = st.selectbox(
+                "แผนก", DEPARTMENTS, key=dept_key, label_visibility="collapsed",
+            )
+            if department == "อื่นๆ":
+                st.text_input("ระบุแผนก", key=f"custom_dept_{row_id}", placeholder="ชื่อแผนก")
+
+        with cols[2]:
+            line = ""
+            if department == "PD":
+                line_key = f"line_{row_id}"
+                if line_key not in st.session_state:
+                    old_line = st.session_state.get("last_line", "L1")
+                    st.session_state[line_key] = old_line if old_line in PRODUCTION_LINES else "L1"
+                line = st.selectbox(
+                    "ไลน์ผลิต", PRODUCTION_LINES, key=line_key,
+                    label_visibility="collapsed",
+                )
+            else:
+                st.markdown('<div style="padding:8px;color:#94a3b8">—</div>', unsafe_allow_html=True)
+
+        with cols[3]:
             product = st.text_input(
-                "Product Name", key=f"product_{row_key}",
+                "รายการสินค้า", key=f"product_{row_id}",
                 placeholder="ชื่อสินค้า / รหัสสินค้า", label_visibility="collapsed",
             )
-        with cols[2]:
-            quantity = st.number_input(
-                "จำนวน", min_value=0, step=1, value=0,
-                key=f"quantity_{row_key}", label_visibility="collapsed",
-            )
-        with cols[3]:
-            lot = st.text_input(
-                "Lot No.", key=f"lot_{row_key}",
-                placeholder="Lot", label_visibility="collapsed",
-            )
         with cols[4]:
-            requester = st.text_input(
-                "ผู้เบิก", key=f"requester_{row_key}",
-                placeholder="ชื่อผู้เบิก", label_visibility="collapsed",
+            requested = st.number_input(
+                "จำนวนเบิก", min_value=0, step=1, value=0,
+                key=f"requested_{row_id}", label_visibility="collapsed",
             )
         with cols[5]:
-            line = st.selectbox(
-                "Line ผลิต", PRODUCTION_LINES,
-                key=f"line_{row_key}", label_visibility="collapsed",
+            issued = st.number_input(
+                "จำนวนจ่ายจริง", min_value=0, step=1, value=0,
+                key=f"issued_{row_id}", label_visibility="collapsed",
             )
-            if line == "อื่นๆ":
-                st.text_input("ระบุไลน์", key=f"custom_line_{row_key}")
         with cols[6]:
             st.button(
-                "ลบ", key=f"remove_{row_key}",
-                disabled=len(st.session_state["entry_rows"]) == 1,
-                on_click=remove_entry, args=(row_key,), use_container_width=True,
+                "ลบ", key=f"remove_{row_id}",
+                disabled=len(st.session_state["entry_rows"]) <= 1,
+                on_click=remove_entry_row, args=(row_id,),
+                use_container_width=True,
             )
 
-        notes = st.text_input(
-            "หมายเหตุ",
-            key=f"notes_{row_key}",
-            placeholder=f"หมายเหตุรายการ {index} (ถ้ามี)",
-        )
+        if requested > issued:
+            st.markdown(
+                f'<span class="badge badge-late">ค้างส่ง {requested-issued:g} ชิ้น</span>',
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                '<span class="badge badge-normal">จ่ายครบตามจำนวน</span>',
+                unsafe_allow_html=True,
+            )
 
-        rows_to_save.append({
-            "pk_number": pk_number.strip(),
-            "product_name": product.strip(),
-            "quantity": quantity,
-            "lot_number": lot.strip(),
-            "requester": requester.strip(),
-            "production_line": line,
-            "custom_line": st.session_state.get(f"custom_line_{row_key}", ""),
-            "notes": notes.strip(),
+        actual_department = department
+        if department == "อื่นๆ":
+            actual_department = (
+                st.session_state.get(f"custom_dept_{row_id}", "").strip() or "อื่นๆ"
+            )
+        rows_data.append({
+            "job_number": job.strip(),
+            "department": actual_department,
+            "line": line if actual_department == "PD" else "",
+            "item_name": product.strip(),
+            "quantity": requested,
+            "issued_qty": issued,
         })
         st.markdown("</div>", unsafe_allow_html=True)
 
-    add_col, save_col = st.columns([1, 4])
-    with add_col:
-        if st.button("➕ เพิ่มรายการเบิก", key="add_entry", use_container_width=True):
-            beep()
-            add_entry()
+    if st.button(
+        "📥 บันทึกรับเรื่องทั้งหมด",
+        type="primary",
+        key="save_all_requests",
+        use_container_width=True,
+    ):
+        play_click()
+        filled = [row for row in rows_data if row["job_number"]]
+        if not filled:
+            st.error("กรุณาระบุรหัส JOB อย่างน้อยหนึ่งรายการ")
+            return
+
+        created = now_thai().isoformat(sep=" ", timespec="seconds")
+        saved, errors = 0, []
+        for row in filled:
+            # อนุญาตหลายบรรทัดต่อ JOB เพื่อบันทึกสินค้าแต่ละรายการแยกกัน
+            ok, message = insert_request(row, created)
+            if ok:
+                saved += 1
+            else:
+                errors.append(message)
+
+        if saved:
+            last = filled[-1]
+            st.session_state["last_department"] = (
+                last["department"] if last["department"] in DEPARTMENTS else "อื่นๆ"
+            )
+            st.session_state["last_line"] = last["line"] or "L1"
+            st.success(f"บันทึกรับเรื่องสำเร็จ {saved} รายการ")
+        for error in errors:
+            st.warning(error)
+        if saved:
             st.rerun()
 
-    with save_col:
-        if st.button(
-            "📥 บันทึกรับเรื่องทั้งหมด",
-            type="primary",
-            key="save_all_entries",
-            use_container_width=True,
-        ):
-            beep()
-            filled = [row for row in rows_to_save if row["pk_number"]]
-            if not filled:
-                st.error("กรุณากรอก PK No. อย่างน้อย 1 รายการ")
-                return
-
-            normalized = [row["pk_number"].casefold() for row in filled]
-            duplicates = sorted({x for x in normalized if normalized.count(x) > 1})
-            if duplicates:
-                st.error("พบ PK No. ซ้ำในฟอร์ม: " + ", ".join(duplicates))
-                return
-
-            saved, errors = 0, []
-            for row in filled:
-                if row["production_line"] == "อื่นๆ":
-                    row["production_line"] = row["custom_line"].strip()
-                ok, message = save_request(row, request_date)
-                if ok:
-                    saved += 1
-                else:
-                    errors.append(message)
-
-            if saved:
-                st.success(f"บันทึกรับใบเบิกสำเร็จ {saved} รายการ")
-            for error in errors:
-                st.warning(error)
-            if saved:
-                st.rerun()
-
 
 # ============================================================
-# หน้า 2: อัปเดตขั้นตอนงาน
+# หน้า 2 · สถานะและส่งมอบ
 # ============================================================
 
-def stage_action(request_id, column, stage_label):
-    value = now_thai().isoformat(sep=" ", timespec="seconds")
-    if update_stage(request_id, column, value):
-        st.success(f"บันทึกเวลา{stage_label}แล้ว")
-        beep()
-        st.rerun()
-    st.error("ไม่พบรายการที่ต้องการอัปเดต")
+def page_management(df):
+    heading("⚙️ จัดการสถานะ & ส่งมอบ", "บันทึกเวลาเริ่มจัด จัดเสร็จ และส่งมอบให้ PD")
 
+    active = df.loc[
+        (df["cancelled_at"].fillna("") == "")
+        & (df["handover_time"].fillna("") == "")
+    ].copy()
+    work_queue = active.loc[
+        active.apply(
+            lambda r: not r.get("finish_pick_time")
+            and not r.get("handover_time")
+            and not r.get("cancelled_at"),
+            axis=1,
+        )
+    ]
+    handover_queue = active.loc[
+        active["finish_pick_time"].fillna("").astype(str).str.strip().ne("")
+    ]
 
-def page_workflow(df):
-    heading("⚙️ จัดการสถานะ", "บันทึกเวลารับใบเบิก ตัดของ จ่าย PK และรับ PK คืน")
+    st.markdown("#### งานที่กำลังดำเนินการ")
+    if work_queue.empty:
+        st.success("ไม่มี JOB รอจัดหรือกำลังจัด")
+    else:
+        choices = {
+            f"{r['job_number']} · {r['item_name']} · {request_status(r.to_dict())}": int(r["id"])
+            for _, r in work_queue.iterrows()
+        }
+        selected = st.selectbox("เลือก JOB", list(choices), key="management_job")
+        request_id = choices[selected]
+        row = work_queue.loc[work_queue["id"] == request_id].iloc[0].to_dict()
 
-    active = df.loc[df["returned_at"].fillna("") == ""].copy()
-    if active.empty:
-        st.success("ไม่มีรายการค้างดำเนินการ")
-        return
+        st.markdown('<div class="panel">', unsafe_allow_html=True)
+        st.markdown(
+            f"**JOB:** {row['job_number']} · **สินค้า:** {row['item_name'] or '—'} · "
+            f"**แผนก:** {row['department']} · **ไลน์:** {row['line'] or '—'}"
+        )
+        st.markdown(
+            f"ยอดเบิก **{row['quantity']:g}** · จ่ายจริง **{row['issued_qty']:g}** · "
+            f"ค้างส่ง **{row['backorder_qty']:g}**"
+        )
 
-    options = {
-        f"{row['pk_number']} · {row['product_name']} · {status_of(row.to_dict())}": int(row["id"])
-        for _, row in active.iterrows()
-    }
-    selected = st.selectbox("เลือกรายการ", list(options), key="workflow_select")
-    request_id = options[selected]
-    row = active.loc[active["id"] == request_id].iloc[0].to_dict()
-
-    st.markdown('<div class="panel">', unsafe_allow_html=True)
-    st.markdown(
-        f"**PK No.:** `{row['pk_number']}` · **สินค้า:** {row['product_name'] or '—'} · "
-        f"**จำนวน:** {row['quantity']} · **Lot:** {row['lot_number'] or '—'}"
-    )
-    st.markdown(
-        f"**ผู้เบิก:** {row['requester'] or '—'} · **Line:** "
-        f"{row['production_line'] or '—'} · **สถานะ:** {status_of(row)}"
-    )
-
-    for column, label in STAGES:
-        current = row.get(column)
-        stage_col, time_col, button_col = st.columns([2, 3, 2])
-        with stage_col:
-            st.markdown(f"**{label}**")
-        with time_col:
-            st.caption(timestamp_text(current))
-        with button_col:
-            disabled = bool(current)
-            if column == "cut_at":
-                disabled = disabled or not bool(row.get("received_at"))
-            elif column == "issued_at":
-                disabled = disabled or not bool(row.get("cut_at"))
-            elif column == "returned_at":
-                disabled = disabled or not bool(row.get("issued_at"))
-
-            button_text = "✅ บันทึกแล้ว" if current else f"⏱️ บันทึกเวลา"
+        if not row.get("start_pick_time"):
             if st.button(
-                button_text,
-                key=f"stage_{column}_{request_id}",
-                disabled=disabled,
+                "⏱️ เริ่มจัดสินค้า",
+                type="primary",
+                key=f"start_{request_id}",
                 use_container_width=True,
             ):
-                stage_action(request_id, column, label)
-
-    st.progress(progress_of(row) / 100, text=f"ความคืบหน้า {progress_of(row)}%")
-    st.markdown("</div>", unsafe_allow_html=True)
-
-    with st.expander("✏️ แก้ไขรายละเอียดรายการ"):
-        with st.form(f"edit_request_{request_id}"):
-            c1, c2 = st.columns(2)
-            with c1:
-                edit_date = st.date_input(
-                    "วันที่", value=pd.to_datetime(row["request_date"]).date(),
-                    key=f"edit_date_{request_id}",
+                play_click()
+                update_requisition_times(
+                    request_id,
+                    start_pick_time=now_thai().isoformat(sep=" ", timespec="seconds"),
                 )
-                edit_pk = st.text_input(
-                    "PK No.", value=row["pk_number"], key=f"edit_pk_{request_id}",
-                )
-                edit_product = st.text_input(
-                    "Product Name", value=row["product_name"], key=f"edit_product_{request_id}",
-                )
-                edit_qty = st.number_input(
-                    "จำนวน", min_value=0, value=float(row["quantity"]),
-                    key=f"edit_qty_{request_id}",
-                )
-            with c2:
-                edit_lot = st.text_input(
-                    "Lot No.", value=row["lot_number"], key=f"edit_lot_{request_id}",
-                )
-                edit_requester = st.text_input(
-                    "ผู้เบิก", value=row["requester"], key=f"edit_requester_{request_id}",
-                )
-                edit_line = st.text_input(
-                    "Line ผลิต", value=row["production_line"], key=f"edit_line_{request_id}",
-                )
-                edit_notes = st.text_input(
-                    "หมายเหตุ", value=row["notes"], key=f"edit_notes_{request_id}",
-                )
-
-            save_edit = st.form_submit_button("💾 บันทึกการแก้ไข")
-        if save_edit:
-            data = {
-                "request_date": edit_date.isoformat(),
-                "pk_number": edit_pk,
-                "product_name": edit_product,
-                "quantity": edit_qty,
-                "lot_number": edit_lot,
-                "requester": edit_requester,
-                "production_line": edit_line,
-                "notes": edit_notes,
-            }
-            if update_details(request_id, data):
-                st.success("อัปเดตรายการแล้ว")
                 st.rerun()
-            else:
-                st.error("บันทึกไม่สำเร็จ ตรวจสอบ PK No. ว่าซ้ำหรือไม่")
+        else:
+            st.success(f"เริ่มจัดเมื่อ {format_datetime(row['start_pick_time'])}")
 
-    with st.expander("🗑️ ลบรายการ"):
-        confirm_delete = st.checkbox(
-            "ยืนยันการลบรายการนี้",
-            key=f"confirm_delete_{request_id}",
+        st.number_input(
+            "จำนวนจ่ายจริงเมื่อจัดเสร็จ",
+            min_value=0.0,
+            value=float(row["issued_qty"]),
+            step=1.0,
+            key=f"issue_qty_{request_id}",
         )
-        if st.button("ลบรายการ", key=f"delete_{request_id}", disabled=not confirm_delete):
-            if delete_request(request_id):
-                beep()
-                st.success("ลบรายการแล้ว")
+        if row.get("start_pick_time") and not row.get("finish_pick_time"):
+            if st.button(
+                "📦 จัดเสร็จ/วาง Staging",
+                type="primary",
+                key=f"finish_{request_id}",
+                use_container_width=True,
+            ):
+                play_click()
+                actual_qty = float(st.session_state[f"issue_qty_{request_id}"])
+                update_requisition_times(
+                    request_id,
+                    finish_pick_time=now_thai().isoformat(sep=" ", timespec="seconds"),
+                    issued_qty=actual_qty,
+                )
+                st.success("บันทึกจัดเสร็จแล้ว")
+                st.rerun()
+
+        with st.expander("🔴 ยกเลิก JOB"):
+            with st.form(f"cancel_form_{request_id}"):
+                cancelled_by = st.text_input("ผู้สั่งยกเลิก (PN/PD) *", key=f"cancel_by_{request_id}")
+                reason = st.text_area("สาเหตุการยกเลิก *", key=f"cancel_reason_{request_id}")
+                confirmed = st.checkbox("ยืนยันการยกเลิก", key=f"cancel_confirm_{request_id}")
+                cancel_submit = st.form_submit_button("🔴 บันทึกยกเลิก")
+            if cancel_submit:
+                play_click()
+                if not cancelled_by.strip() or not reason.strip():
+                    st.error("กรุณากรอกผู้สั่งยกเลิกและสาเหตุ")
+                elif not confirmed:
+                    st.error("กรุณาติ๊กยืนยันก่อนยกเลิก")
+                else:
+                    save_cancellation(request_id, cancelled_by, reason)
+                    st.success("ยกเลิก JOB แล้ว")
+                    st.rerun()
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    # แยกคิว T3 ที่เสร็จแล้ว เพื่อให้ทำ T4 ได้โดยไม่ปนกับงานกำลังจัด
+    st.markdown("#### 🔵 จัดเสร็จแล้ว — รอส่งมอบให้ PD")
+    if handover_queue.empty:
+        st.caption("ไม่มีรายการรอส่งมอบ")
+    else:
+        handover_options = {
+            f"{r['job_number']} · {r['item_name']} · จ่าย {r['issued_qty']:g}": int(r["id"])
+            for _, r in handover_queue.iterrows()
+        }
+        handover_label = st.selectbox(
+            "เลือกรายการรอส่งมอบ",
+            list(handover_options),
+            key="handover_job_select",
+        )
+        handover_id = handover_options[handover_label]
+        handover_row = handover_queue.loc[
+            handover_queue["id"] == handover_id
+        ].iloc[0].to_dict()
+        receiver = st.text_input(
+            "ผู้รับของจาก PD (ชื่อหรือรหัสพนักงาน)",
+            key=f"receiver_{handover_id}",
+        )
+        if st.button(
+            "🟢 ส่งมอบสำเร็จ",
+            type="primary",
+            key=f"handover_{handover_id}",
+        ):
+            play_click()
+            if not receiver.strip():
+                st.error("กรุณาระบุชื่อหรือรหัสพนักงานผู้รับ")
+            else:
+                update_requisition_times(
+                    handover_id,
+                    handover_time=now_thai().isoformat(sep=" ", timespec="seconds"),
+                    pd_receiver=receiver.strip(),
+                )
+                st.success(
+                    f"ส่งมอบ JOB {handover_row['job_number']} สำเร็จ"
+                )
                 st.rerun()
 
 
 # ============================================================
-# หน้า 3: Dashboard
+# หน้า 3 · Dashboard และกระทบยอด
 # ============================================================
 
 def page_dashboard(df):
-    heading("📊 Dashboard", "ภาพรวม PK Output, การคืน PK และระยะเวลาจ่ายงาน")
+    heading("📊 แดชบอร์ด", "สรุปงานคลังสินค้า เวลา และยอดกระทบยอด PK กับ FG")
+
     if df.empty:
         st.info("ยังไม่มีข้อมูลสำหรับแสดง Dashboard")
         return
 
     today = now_thai().date()
-    start_default = today - timedelta(days=6)
     c1, c2, c3 = st.columns([1, 1, 2])
     with c1:
-        start_date = st.date_input("ตั้งแต่วันที่", start_default, key="dash_start")
+        start = st.date_input("ตั้งแต่วันที่", today - timedelta(days=30), key="dash_start")
     with c2:
-        end_date = st.date_input("ถึงวันที่", today, key="dash_end")
+        end = st.date_input("ถึงวันที่", today, key="dash_end")
     with c3:
-        line_filter = st.selectbox(
-            "Line ผลิต", ["ทั้งหมด"] + sorted(df["production_line"].dropna().unique().tolist()),
-            key="dash_line",
-        )
+        search = st.text_input("ค้นหา JOB / สินค้า / แผนก", key="dash_search")
+    view = filter_data(df, search, start, end)
 
-    query = st.text_input("🔎 ค้นหา PK No. / สินค้า / Lot / ผู้เบิก", key="dash_search")
-    view = filter_data(df, query, start_date, end_date, line_filter)
     if view.empty:
-        st.info("ไม่พบรายการในช่วงหรือเงื่อนไขที่เลือก")
+        st.info("ไม่พบข้อมูลในช่วงวันที่ที่เลือก")
         return
 
-    total_rows = len(view)
-    total_qty = pd.to_numeric(view["quantity"], errors="coerce").fillna(0).sum()
-    returned = int(view["returned_at"].fillna("").astype(str).str.strip().ne("").sum())
-    waiting_return = int(
-        (view["issued_at"].fillna("").astype(str).str.strip().ne(""))
-        & (view["returned_at"].fillna("").astype(str).str.strip().eq(""))
+    active_count = int(
+        view["finish_pick_time"].fillna("").astype(str).str.strip().eq("").sum()
     )
-    issue_mins = view.apply(
-        lambda r: elapsed_minutes(r.get("received_at"), r.get("issued_at")), axis=1
-    ).dropna().tolist()
-    avg_issue = sum(issue_mins) / len(issue_mins) if issue_mins else None
+    processing = pd.to_numeric(view["processing_minutes"], errors="coerce").dropna().tolist()
+    waiting = pd.to_numeric(view["waiting_pd_minutes"], errors="coerce").dropna().tolist()
+    avg_processing = sum(processing) / len(processing) if processing else None
+    avg_waiting = sum(waiting) / len(waiting) if waiting else None
+    late_count = int(view["created_at"].apply(is_late).sum())
 
     cards = [
-        ("รายการเบิก", f"{total_rows:,}", "จำนวนแถว PK"),
-        ("จำนวนรวม (ชิ้น)", f"{total_qty:,.0f}", "ยอดตามตัวกรอง"),
-        ("รอรับคืน", f"{waiting_return:,}", "จ่าย PK แล้ว ยังไม่คืน"),
-        ("เวลาเบิก-จ่ายเฉลี่ย", duration_label(avg_issue), "รับเรื่อง → จ่าย PK"),
+        ("รวมใบเบิก", f"{len(view):,}", "จำนวนบรรทัดสินค้า"),
+        ("จุดคอขวดรอจัด", f"{active_count:,}", "ยังไม่จัดเสร็จ"),
+        ("เวลาจัดเฉลี่ย T2→T3", duration_text(avg_processing), "เริ่มจัดถึงจัดเสร็จ"),
+        ("เวลารอ PD T3→T4", duration_text(avg_waiting), "จัดเสร็จถึงส่งมอบ"),
     ]
-    metric_cols = st.columns(4)
-    for col, (label, value, hint) in zip(metric_cols, cards):
+    cols = st.columns(4)
+    for col, (label, value, hint) in zip(cols, cards):
         with col:
             st.markdown(
                 f'<div class="kpi-card"><div class="kpi-label">{label}</div>'
@@ -881,158 +1220,246 @@ def page_dashboard(df):
 
     left, right = st.columns(2)
     with left:
-        st.markdown("#### สถานะงาน")
-        status_counts = view.apply(lambda r: status_of(r.to_dict()), axis=1).value_counts()
-        if not status_counts.empty:
-            chart = px.pie(
-                names=status_counts.index,
-                values=status_counts.values,
-                hole=.55,
-                color_discrete_sequence=["#16a34a", "#2563eb", "#f59e0b", "#94a3b8"],
+        st.markdown("#### สัดส่วนใบเบิกปกติ / ใบเบิกเย็น")
+        late_stats = pd.DataFrame({
+            "ประเภท": ["ใบเบิกปกติ", "ใบเบิกเย็น"],
+            "จำนวน": [len(view) - late_count, late_count],
+        })
+        if not late_stats.empty:
+            fig = px.pie(
+                late_stats, names="ประเภท", values="จำนวน",
+                hole=.58, color="ประเภท",
+                color_discrete_map={"ใบเบิกปกติ": "#16a34a", "ใบเบิกเย็น": "#dc2626"},
             )
-            chart.update_layout(
-                margin=dict(l=8, r=8, t=10, b=8),
+            fig.update_traces(textposition="inside", textinfo="percent+label")
+            fig.update_layout(
+                margin=dict(l=8, r=8, t=8, b=8),
                 paper_bgcolor="rgba(0,0,0,0)",
-                font=dict(family="Prompt"),
-                showlegend=True,
+                plot_bgcolor="rgba(0,0,0,0)",
+                font=dict(family="Prompt", color=THEMES[st.session_state.get("theme_name")]["plot_text"]),
             )
-            st.plotly_chart(chart, use_container_width=True, key="status_donut")
+            st.plotly_chart(fig, use_container_width=True, key="dashboard_donut")
 
     with right:
-        st.markdown("#### จำนวน PK แยกตาม Line")
-        line_stats = (
-            view.groupby("production_line", as_index=False)
-            .agg(รายการ=("pk_number", "count"), จำนวนชิ้น=("quantity", "sum"))
-        )
-        if not line_stats.empty:
-            chart = px.bar(
-                line_stats,
-                x="production_line",
-                y="รายการ",
-                color_discrete_sequence=["#16a34a"],
-                labels={"production_line": "Line ผลิต"},
+        st.markdown("#### สถานะงาน")
+        status_counts = view.apply(
+            lambda r: request_status(r.to_dict()), axis=1
+        ).value_counts().rename_axis("สถานะ").reset_index(name="จำนวน")
+        if not status_counts.empty:
+            fig = px.bar(
+                status_counts, x="สถานะ", y="จำนวน",
+                color_discrete_sequence=[
+                    THEMES[st.session_state.get("theme_name")]["accent"]
+                ],
             )
-            chart.update_layout(
-                margin=dict(l=8, r=8, t=10, b=8),
+            fig.update_layout(
+                margin=dict(l=8, r=8, t=8, b=8),
                 paper_bgcolor="rgba(0,0,0,0)",
-                font=dict(family="Prompt"),
-                xaxis_title="Line ผลิต",
-                yaxis_title="จำนวนรายการ",
+                plot_bgcolor="rgba(0,0,0,0)",
+                font=dict(family="Prompt", color=THEMES[st.session_state.get("theme_name")]["plot_text"]),
             )
-            st.plotly_chart(chart, use_container_width=True, key="line_bar")
+            st.plotly_chart(fig, use_container_width=True, key="dashboard_status_bar")
 
-    enriched = enrich_data(view)
-    st.markdown("#### รายการในช่วงที่เลือก")
-    display = pd.DataFrame({
-        "วันที่": enriched["request_date"],
-        "PK No.": enriched["pk_number"],
-        "Product Name": enriched["product_name"],
-        "จำนวน": enriched["quantity"],
-        "Lot No.": enriched["lot_number"],
-        "ผู้เบิก": enriched["requester"],
-        "Line": enriched["production_line"],
-        "สถานะ": enriched["สถานะ"],
-        "Progress (%)": enriched["Progress (%)"],
-        "เวลาเบิก-จ่าย PK": enriched["เวลาเบิก-จ่าย PK"],
+    # ตารางกระทบยอด: (จ่าย PK - คืน PK) เทียบกับ FG
+    st.markdown("#### ตารางกระทบยอด PK กับ FG")
+    st.caption(
+        "ยอดใช้ PK สุทธิ = จำนวนจ่ายจริง − จำนวนคืนทั้งหมด · "
+        "ส่วนต่าง (%) = (ยอดใช้ PK สุทธิ − ยอดผลิต FG) ÷ ยอดผลิต FG × 100"
+    )
+
+    fg_options = {
+        f"{r['job_number']} · {r['item_name']} · {r['line'] or '—'}": int(r["id"])
+        for _, r in view.iterrows()
+    }
+    fg_label = st.selectbox("เลือกรายการเพื่อบันทึกยอดผลิต FG", list(fg_options), key="fg_job_select")
+    fg_id = fg_options[fg_label]
+    fg_record = view.loc[view["id"] == fg_id].iloc[0]
+    fg_value = st.number_input(
+        "ยอดผลิต FG",
+        min_value=0.0,
+        value=float(fg_record["fg_qty"]),
+        step=1.0,
+        key=f"fg_qty_input_{fg_id}",
+    )
+    if st.button("💾 บันทึกยอด FG", key=f"save_fg_{fg_id}"):
+        play_click()
+        save_fg_quantity(fg_id, fg_value)
+        st.success("บันทึกยอด FG แล้ว")
+        st.rerun()
+
+    recon = view.copy()
+    recon["ยอดใช้ PK สุทธิ"] = recon["net_pk_used"]
+    recon["ส่วนต่าง (%)"] = recon["variance_pct"]
+    recon["กระทบยอด"] = recon["variance_pct"].apply(
+        lambda value: "⚠️ เกินเกณฑ์" if pd.notna(value) and abs(value) > 5 else "ปกติ"
+    )
+    recon_show = pd.DataFrame({
+        "JOB": recon["job_number"],
+        "สินค้า": recon["item_name"],
+        "ไลน์": recon["line"],
+        "จ่าย PK": recon["issued_qty"],
+        "คืน PK": recon["returned_qty"],
+        "ใช้ PK สุทธิ": recon["ยอดใช้ PK สุทธิ"],
+        "ยอดผลิต FG": recon["fg_qty"],
+        "ส่วนต่าง (%)": recon["ส่วนต่าง (%)"],
+        "ผลตรวจ": recon["กระทบยอด"],
     })
-    st.dataframe(display, use_container_width=True, hide_index=True, key="dashboard_table")
+
+    def highlight_variance(row):
+        value = row.get("ส่วนต่าง (%)")
+        if pd.notna(value) and abs(value) > 5:
+            return ["background-color:#7f1d1d;color:#fff;font-weight:bold;"] * len(row)
+        return [""] * len(row)
+
+    st.dataframe(
+        recon_show.style.apply(highlight_variance, axis=1).format(
+            {"ส่วนต่าง (%)": lambda value: "—" if pd.isna(value) else f"{value:.2f}%"}
+        ),
+        use_container_width=True,
+        hide_index=True,
+        key="variance_table",
+    )
 
 
 # ============================================================
-# หน้า 4: ประวัติและส่งออก
+# หน้า 4 · ประวัติ คืนสินค้า และ Export
 # ============================================================
 
 def page_history(df):
-    heading("📄 ประวัติและส่งออกข้อมูล", "ค้นหา ตรวจสอบ Timeline และดาวน์โหลดรายงาน")
+    heading("📄 ประวัติ, รับคืนสินค้า & ส่งออก", "ตรวจสอบ Timeline และบันทึกรายการคืนจากฝ่ายผลิต")
     if df.empty:
         st.info("ยังไม่มีข้อมูลในประวัติ")
         return
 
-    c1, c2, c3 = st.columns([1, 1, 2])
-    today = now_thai().date()
-    with c1:
-        start_date = st.date_input("ตั้งแต่วันที่", today - timedelta(days=30), key="history_start")
-    with c2:
-        end_date = st.date_input("ถึงวันที่", today, key="history_end")
-    with c3:
-        line_filter = st.selectbox(
-            "Line ผลิต",
-            ["ทั้งหมด"] + sorted(df["production_line"].dropna().unique().tolist()),
-            key="history_line",
-        )
-    query = st.text_input("🔎 ค้นหา PK No. / สินค้า / Lot / ผู้เบิก", key="history_search")
-    filtered = filter_data(df, query, start_date, end_date, line_filter)
-
+    filtered = render_filters(df, "history")
     if filtered.empty:
-        st.info("ไม่พบข้อมูลในเงื่อนไขที่เลือก")
+        st.info("ไม่พบข้อมูลตามตัวกรอง")
         return
 
-    view = enrich_data(filtered)
-    display = pd.DataFrame({
-        "วันที่": view["request_date"],
-        "PK No.": view["pk_number"],
-        "Product Name": view["product_name"],
-        "จำนวน (ชิ้น)": view["quantity"],
-        "Lot No.": view["lot_number"],
-        "ผู้เบิก": view["requester"],
-        "Line ผลิต": view["production_line"],
-        "สถานะ": view.apply(lambda r: status_of(r.to_dict()), axis=1),
-        "Progress (%)": view.apply(lambda r: progress_of(r.to_dict()), axis=1),
-        "เวลารับใบเบิก": view["received_at"].apply(timestamp_text),
-        "เวลาตัดของ": view["cut_at"].apply(timestamp_text),
-        "เวลาจ่าย PK": view["issued_at"].apply(timestamp_text),
-        "เวลารับคืน PK": view["returned_at"].apply(timestamp_text),
-        "เวลาเบิก-จ่าย PK": view["เวลารับใบเบิกถึงจ่าย PK (นาที)"].apply(duration_label),
-        "หมายเหตุ": view["notes"],
-    })
-    st.dataframe(display, use_container_width=True, hide_index=True, key="history_table")
+    view = filtered.copy()
+    view["สถานะ"] = view.apply(lambda r: request_status(r.to_dict()), axis=1)
+    view["รับใบเบิก"] = view["created_at"].apply(format_datetime)
+    view["เริ่มจัด"] = view["start_pick_time"].apply(format_datetime)
+    view["จัดเสร็จ"] = view["finish_pick_time"].apply(format_datetime)
+    view["ส่งมอบ"] = view["handover_time"].apply(format_datetime)
+    view["Backorder"] = view["backorder_qty"].apply(
+        lambda x: f"ค้างส่ง {x:g} ชิ้น" if x else "—"
+    )
+    st.dataframe(
+        pd.DataFrame({
+            "JOB": view["job_number"],
+            "แผนก": view["department"],
+            "ไลน์": view["line"],
+            "สินค้า": view["item_name"],
+            "ยอดเบิก": view["quantity"],
+            "จ่ายจริง": view["issued_qty"],
+            "Backorder": view["Backorder"],
+            "สถานะ": view["สถานะ"],
+            "ผู้รับมอบ": view["pd_receiver"],
+            "รับใบเบิก": view["รับใบเบิก"],
+            "เริ่มจัด": view["เริ่มจัด"],
+            "จัดเสร็จ": view["จัดเสร็จ"],
+            "ส่งมอบ": view["ส่งมอบ"],
+        }),
+        use_container_width=True,
+        hide_index=True,
+        key="history_table",
+    )
 
-    st.markdown("#### Timeline รายการ")
-    options = {
-        f"{row['pk_number']} · {row['product_name']}": row.to_dict()
-        for _, row in filtered.iterrows()
+    st.markdown("#### ↩️ บันทึกรับคืนสินค้า")
+    return_options = {
+        f"{r['job_number']} · {r['item_name']} · Lot {r.get('lot_number') or '—'}": int(r["id"])
+        for _, r in filtered.iterrows()
     }
-    selected = st.selectbox("เลือกรายการเพื่อดู Timeline", list(options), key="timeline_select")
-    if st.button("📄 ดู Timeline", key="open_timeline"):
-        record = options[selected]
-        stages = [
-            ("📥", "รับใบเบิก", record.get("received_at")),
-            ("🖥️", "ตัดของจากระบบ C-Smile", record.get("cut_at")),
-            ("📦", "จ่าย PK ให้ฝ่ายผลิต", record.get("issued_at")),
-            ("↩️", "รับ PK คืนจากฝ่ายผลิต", record.get("returned_at")),
-        ]
-        with st.container(border=True):
-            st.subheader(f"PK No. {record['pk_number']}")
-            st.write(f"สินค้า: {record['product_name']} · จำนวน: {record['quantity']}")
-            for icon, label, value in stages:
-                st.markdown(
-                    f'<div class="timeline-card">{icon} <span class="timeline-label">{label}</span>'
-                    f'<div class="timeline-time">{timestamp_text(value)}</div></div>',
-                    unsafe_allow_html=True,
-                )
-            st.success(f"Progress {progress_of(record)}% · {status_of(record)}")
+    return_label = st.selectbox(
+        "เลือก JOB / รายการ",
+        list(return_options),
+        key="return_request_select",
+    )
+    return_id = return_options[return_label]
+    rc1, rc2 = st.columns([1, 2])
+    with rc1:
+        return_type = st.selectbox(
+            "ประเภทคืน",
+            ["PD-RET · คืนของดี", "PD-WASTE · คืนของเสีย"],
+            key=f"return_type_{return_id}",
+        )
+        return_code = "PD-RET" if return_type.startswith("PD-RET") else "PD-WASTE"
+        return_qty = st.number_input(
+            "จำนวนคืน",
+            min_value=0.0,
+            step=1.0,
+            key=f"return_qty_{return_id}",
+        )
+    with rc2:
+        return_note = st.text_input(
+            "หมายเหตุ",
+            key=f"return_note_{return_id}",
+            placeholder="เช่น ซองย่นจากเครื่องจักร",
+        )
 
-    st.markdown("#### ดาวน์โหลดรายงาน")
+    if st.button("↩️ บันทึกรายการคืน", key=f"save_return_{return_id}"):
+        play_click()
+        ok, message = add_return(return_id, return_code, return_qty, return_note)
+        if ok:
+            st.success(message)
+            st.rerun()
+        else:
+            st.error(message)
+
+    return_df = load_returns()
+    if not return_df.empty:
+        st.markdown("#### ประวัติการคืน")
+        return_view = return_df.copy()
+        return_view["เวลาคืน"] = return_view["returned_at"].apply(format_datetime)
+        st.dataframe(
+            return_view[["job_number", "item_name", "return_type", "quantity", "note", "เวลาคืน"]]
+            .rename(columns={
+                "job_number": "JOB",
+                "item_name": "สินค้า",
+                "return_type": "ประเภทคืน",
+                "quantity": "จำนวน",
+                "note": "หมายเหตุ",
+            }),
+            use_container_width=True,
+            hide_index=True,
+            key="returns_table",
+        )
+
+    st.markdown("#### 📄 Timeline Slip")
+    timeline_options = {
+        f"{r['job_number']} · {r['item_name']}": r.to_dict()
+        for _, r in filtered.iterrows()
+    }
+    timeline_label = st.selectbox(
+        "เลือกรายการสำหรับดู Timeline",
+        list(timeline_options),
+        key="timeline_request_select",
+    )
+    if st.button("📄 พิมพ์หลักฐาน / สรุป Timeline", key="open_timeline_dialog"):
+        timeline_dialog(timeline_options[timeline_label])
+
+    st.markdown("#### 📥 ส่งออกข้อมูล")
     report = export_frame(filtered)
-    xlsx = excel_bytes(report)
+    xlsx = make_excel(report)
     csv = report.to_csv(index=False).encode("utf-8-sig")
     a, b = st.columns(2)
     with a:
         st.download_button(
-            "📥 ดาวน์โหลด Excel",
+            "📥 ดาวน์โหลด Excel (.xlsx)",
             data=xlsx,
-            file_name="PK_Output_Work_Progress.xlsx",
+            file_name="SMART_WAREHOUSE_Report.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            key="download_excel",
+            key="export_excel",
             use_container_width=True,
         )
     with b:
         st.download_button(
             "📥 ดาวน์โหลด CSV",
             data=csv,
-            file_name="PK_Output_Work_Progress.csv",
+            file_name="SMART_WAREHOUSE_Report.csv",
             mime="text/csv",
-            key="download_csv",
+            key="export_csv",
             use_container_width=True,
         )
 
@@ -1042,45 +1469,56 @@ def page_history(df):
 # ============================================================
 
 def main():
-    apply_theme()
     init_db()
 
     if not st.session_state.get("authenticated", False):
+        apply_theme("🟢 Enterprise Green & White")
         login_page()
+        st.markdown(
+            '<div class="footer">SMART WAREHOUSE | BUSINESS MANAGEMENT SYSTEM</div>',
+            unsafe_allow_html=True,
+        )
         return
 
-    topbar()
     with st.sidebar:
-        st.markdown("### 📦 PK OUTPUT")
+        st.markdown("### 📦 SMART WAREHOUSE")
         st.markdown(f"ผู้ใช้งาน: **{DISPLAY_NAME}**")
+        theme_names = list(THEMES)
+        if "theme_name" not in st.session_state:
+            st.session_state["theme_name"] = theme_names[0]
+        st.selectbox("🎨 เลือกธีมสี", theme_names, key="theme_name")
+        st.divider()
         page = st.radio(
-            "เมนู",
+            "เมนูหลัก",
             [
                 "📝 บันทึกใบเบิก",
-                "⚙️ จัดการสถานะ",
-                "📊 Dashboard",
-                "📄 ประวัติและส่งออก",
+                "⚙️ จัดการสถานะ & ส่งมอบ",
+                "📊 แดชบอร์ด & กระทบยอด",
+                "📄 ประวัติ, รับคืน & ส่งออก",
             ],
-            key="navigation",
+            key="main_navigation",
         )
         st.divider()
         if st.button("ออกจากระบบ", key="logout", use_container_width=True):
+            play_click()
             st.session_state["authenticated"] = False
             st.rerun()
 
-    df = load_requests()
+    apply_theme(st.session_state["theme_name"])
+    render_topbar()
+    data = load_data()
 
     if page == "📝 บันทึกใบเบิก":
         page_input()
-    elif page == "⚙️ จัดการสถานะ":
-        page_workflow(df)
-    elif page == "📊 Dashboard":
-        page_dashboard(df)
+    elif page == "⚙️ จัดการสถานะ & ส่งมอบ":
+        page_management(data)
+    elif page == "📊 แดชบอร์ด & กระทบยอด":
+        page_dashboard(data)
     else:
-        page_history(df)
+        page_history(data)
 
     st.markdown(
-        '<div class="footer">PK OUTPUT WORK PROGRESS · BUSINESS MANAGEMENT SYSTEM</div>',
+        '<div class="footer">SMART WAREHOUSE © 2026 | BUSINESS MANAGEMENT SYSTEM</div>',
         unsafe_allow_html=True,
     )
 
